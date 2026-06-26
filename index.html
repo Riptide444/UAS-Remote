@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>UAS Remote - Targets</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root {
+      --bg: #0f1115;
+      --card: #1a1d24;
+      --card-2: #232733;
+      --text: #f0f2f5;
+      --muted: #8b91a0;
+      --accent: #4dabf7;
+      --good: #51cf66;
+      --bad: #ff6b6b;
+      --warn: #ffd43b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      padding: 20px 28px;
+      border-bottom: 1px solid #2a2e3a;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+    .dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.live { background: var(--good); box-shadow: 0 0 8px var(--good); }
+    .dot.stale { background: var(--bad); }
+    main { padding: 20px 28px; max-width: 1100px; margin: 0 auto; }
+    .controls {
+      display: flex; gap: 12px; margin-bottom: 18px; flex-wrap: wrap;
+    }
+    button.action {
+      background: var(--card-2);
+      color: var(--text);
+      border: 1px solid #333845;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    button.action:hover { background: #2c3140; }
+    .empty {
+      padding: 60px 20px;
+      text-align: center;
+      color: var(--muted);
+      background: var(--card);
+      border-radius: 12px;
+    }
+    .hit {
+      background: var(--card);
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 12px;
+      display: grid;
+      grid-template-columns: 180px 1fr auto;
+      gap: 16px;
+      align-items: center;
+    }
+    .hit .target {
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .hit .target small {
+      display: block;
+      color: var(--muted);
+      font-weight: 400;
+      font-size: 12px;
+      margin-top: 4px;
+    }
+    .coords {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+    }
+    .coord {
+      background: var(--card-2);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-family: "SF Mono", Menlo, monospace;
+      font-size: 13px;
+    }
+    .coord .label {
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 2px;
+    }
+    .copy-group {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .copy {
+      background: var(--accent);
+      color: #0c1118;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .copy:hover { filter: brightness(1.1); }
+    .copy.copied { background: var(--good); }
+    .no-fix { color: var(--warn); font-style: italic; }
+    .target.Tower { color: #74c0fc; }
+    .target.\\31\\-Claw-Hammer { color: #ffa94d; }
+    .target.\\32\\-Ball-peen-Hammer { color: #69db7c; }
+    .target.Moving-Target { color: #ff8787; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>UAS Remote — Target Log</h1>
+    <div class="status">
+      <span class="dot" id="link-dot"></span>
+      <span id="link-text">connecting…</span>
+    </div>
+  </header>
+  <main>
+    <div class="controls">
+      <button class="action" id="clear">Clear log</button>
+      <span class="status" style="margin-left:auto">
+        <span id="drone-text">drone: unknown</span>
+      </span>
+    </div>
+    <div id="hits"></div>
+  </main>
+
+<script>
+const hitsEl = document.getElementById('hits');
+const linkDot = document.getElementById('link-dot');
+const linkText = document.getElementById('link-text');
+const droneText = document.getElementById('drone-text');
+
+function fmt(n, digits=7) {
+  if (n === null || n === undefined) return '—';
+  return Number(n).toFixed(digits);
+}
+
+function render(hits) {
+  if (!hits.length) {
+    hitsEl.innerHTML = '<div class="empty">No targets recorded yet. Tap a button on the iPhone.</div>';
+    return;
+  }
+  hitsEl.innerHTML = hits.map(h => {
+    const hasFix = h.lat !== null && h.lon !== null;
+    const xy = hasFix ? `${h.lat},${h.lon}` : '';
+    return `
+      <div class="hit" data-id="${h.id}">
+        <div>
+          <div class="target">${escapeHtml(h.target)}</div>
+          <small>${h.timestamp}</small>
+        </div>
+        <div class="coords">
+          <div class="coord"><div class="label">Latitude (Y)</div>${hasFix ? fmt(h.lat) : '<span class="no-fix">no fix</span>'}</div>
+          <div class="coord"><div class="label">Longitude (X)</div>${hasFix ? fmt(h.lon) : '<span class="no-fix">no fix</span>'}</div>
+          <div class="coord"><div class="label">Alt MSL (m)</div>${fmt(h.alt, 1)}</div>
+          <div class="coord"><div class="label">Alt rel (m)</div>${fmt(h.relative_alt, 1)}</div>
+        </div>
+        <div class="copy-group">
+          <button class="copy" data-copy="${xy}" ${hasFix ? '' : 'disabled'}>Copy lat,lon</button>
+          <button class="copy" data-copy="${hasFix ? h.lat : ''}" ${hasFix ? '' : 'disabled'}>Copy lat</button>
+          <button class="copy" data-copy="${hasFix ? h.lon : ''}" ${hasFix ? '' : 'disabled'}>Copy lon</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  }[c]));
+}
+
+hitsEl.addEventListener('click', async (e) => {
+  const btn = e.target.closest('button.copy');
+  if (!btn) return;
+  const text = btn.dataset.copy;
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    const original = btn.textContent;
+    btn.textContent = 'Copied!';
+    btn.classList.add('copied');
+    setTimeout(() => {
+      btn.textContent = original;
+      btn.classList.remove('copied');
+    }, 1200);
+  } catch (err) {
+    alert('Copy failed: ' + err);
+  }
+});
+
+document.getElementById('clear').addEventListener('click', async () => {
+  if (!confirm('Clear the target log?')) return;
+  await fetch('/hits/clear', { method: 'POST' });
+});
+
+let currentHits = [];
+const es = new EventSource('/events');
+es.onopen = () => {
+  linkDot.className = 'dot live';
+  linkText.textContent = 'live';
+};
+es.onerror = () => {
+  linkDot.className = 'dot stale';
+  linkText.textContent = 'disconnected — retrying';
+};
+es.onmessage = (e) => {
+  const msg = JSON.parse(e.data);
+  if (msg.type === 'snapshot') {
+    currentHits = msg.hits;
+  } else if (msg.type === 'hit') {
+    currentHits = [msg.hit, ...currentHits];
+  } else if (msg.type === 'clear') {
+    currentHits = [];
+  }
+  render(currentHits);
+};
+
+async function pollStatus() {
+  try {
+    const r = await fetch('/status');
+    const s = await r.json();
+    if (s.connected && s.last_update) {
+      const age = (Date.now()/1000 - s.last_update);
+      if (age < 5) {
+        droneText.textContent = `drone: live @ ${fmt(s.lat)}, ${fmt(s.lon)} (alt ${fmt(s.alt,1)} m)`;
+      } else {
+        droneText.textContent = `drone: stale (${age.toFixed(0)}s ago)`;
+      }
+    } else {
+      droneText.textContent = 'drone: waiting for MAVLink…';
+    }
+  } catch {}
+}
+setInterval(pollStatus, 1000);
+pollStatus();
+</script>
+</body>
+</html>
