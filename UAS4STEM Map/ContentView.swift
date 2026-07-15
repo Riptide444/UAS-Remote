@@ -24,6 +24,8 @@ struct ContentView: View {
     @StateObject private var client = ServerClient()
     @AppStorage("laptopHost") private var laptopHost: String = ""
     @AppStorage("laptopPort") private var laptopPort: String = "8765"
+    @AppStorage("mapCenterLat") private var mapCenterLat: Double = FieldConfig.latitude
+    @AppStorage("mapCenterLon") private var mapCenterLon: Double = FieldConfig.longitude
 
     @State private var mode: CaptureMode = .plan
     @State private var selectedPlanned: TargetOption = .tower
@@ -39,9 +41,43 @@ struct ContentView: View {
             .overlay(alignment: .trailing) { controlPanel.padding(.trailing, 12) }
             .overlay(alignment: .bottomLeading) { recenterButton.padding(20) }
             .sheet(isPresented: $showSettings) {
-                SettingsView(host: $laptopHost, port: $laptopPort)
+                SettingsView(
+                    host: $laptopHost,
+                    port: $laptopPort,
+                    client: client,
+                    mapCenterLat: mapCenterLat,
+                    mapCenterLon: mapCenterLon,
+                    onApplyCenter: { setMapCenter($0) }
+                )
             }
-            .onAppear { client.start() }
+            .onAppear {
+                client.start()
+                camera = .region(configuredRegion)
+            }
+    }
+
+    // MARK: - Map center
+
+    private var configuredCenter: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: mapCenterLat, longitude: mapCenterLon)
+    }
+
+    private var configuredRegion: MKCoordinateRegion {
+        MKCoordinateRegion(
+            center: configuredCenter,
+            span: MKCoordinateSpan(latitudeDelta: FieldConfig.zoomSpan,
+                                   longitudeDelta: FieldConfig.zoomSpan)
+        )
+    }
+
+    /// Sets where the map is centered (and where the re-center button returns
+    /// to), then moves there once. Used by both the lat/lon fields and the
+    /// "center on drone" button in Settings. The map never follows the drone
+    /// continuously — this is a one-shot snapshot.
+    private func setMapCenter(_ coordinate: CLLocationCoordinate2D) {
+        mapCenterLat = coordinate.latitude
+        mapCenterLon = coordinate.longitude
+        withAnimation(.easeInOut) { camera = .region(configuredRegion) }
     }
 
     // MARK: - Map
@@ -275,7 +311,7 @@ struct ContentView: View {
 
     private var recenterButton: some View {
         Button {
-            withAnimation(.easeInOut) { camera = .region(FieldConfig.region) }
+            withAnimation(.easeInOut) { camera = .region(configuredRegion) }
         } label: {
             Image(systemName: "scope")
                 .font(.system(size: 18, weight: .semibold))
@@ -555,7 +591,21 @@ struct WaypointRow: View {
 struct SettingsView: View {
     @Binding var host: String
     @Binding var port: String
+    @ObservedObject var client: ServerClient
+    let mapCenterLat: Double
+    let mapCenterLon: Double
+    let onApplyCenter: (CLLocationCoordinate2D) -> Void
     @Environment(\.dismiss) private var dismiss
+
+    @State private var latText: String = ""
+    @State private var lonText: String = ""
+    @State private var mapStatus: MapCenterStatus = .none
+
+    enum MapCenterStatus: Equatable {
+        case none
+        case success(String)
+        case failure(String)
+    }
 
     var body: some View {
         NavigationStack {
@@ -574,7 +624,38 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 Section("Map location") {
-                    Text("The field's latitude, longitude, and zoom are set in AppConfig.swift (FieldConfig).")
+                    TextField("Latitude (−90 to 90)", text: $latText)
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                    TextField("Longitude (−180 to 180)", text: $lonText)
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+
+                    Button {
+                        applyTypedCenter()
+                    } label: {
+                        Label("Set map center", systemImage: "mappin.and.ellipse")
+                    }
+
+                    Button {
+                        centerOnDrone()
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("Center on drone", systemImage: "location.fill")
+                            Text(droneSubtitle)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(client.drone?.coordinate == nil)
+
+                    if case .success(let message) = mapStatus {
+                        Text(message).font(.footnote).foregroundStyle(.green)
+                    } else if case .failure(let message) = mapStatus {
+                        Text(message).font(.footnote).foregroundStyle(.red)
+                    }
+
+                    Text("Sets where the map opens and where the re-center button returns to. “Center on drone” uses the drone's position at the moment you tap — the map does not follow the drone. Zoom level is set in AppConfig.swift.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -586,7 +667,43 @@ struct SettingsView: View {
                     Button("Done") { dismiss() }
                 }
             }
+            .onAppear {
+                latText = String(format: "%.7f", mapCenterLat)
+                lonText = String(format: "%.7f", mapCenterLon)
+            }
         }
+    }
+
+    private var droneSubtitle: String {
+        if let coordinate = client.drone?.coordinate {
+            return String(format: "Drone at %.6f, %.6f", coordinate.latitude, coordinate.longitude)
+        }
+        return "Drone location unavailable"
+    }
+
+    private func applyTypedCenter() {
+        guard let lat = Double(latText.trimmingCharacters(in: .whitespaces)),
+              let lon = Double(lonText.trimmingCharacters(in: .whitespaces)) else {
+            mapStatus = .failure("Enter numeric latitude and longitude.")
+            return
+        }
+        guard (-90...90).contains(lat), (-180...180).contains(lon) else {
+            mapStatus = .failure("Latitude must be −90 to 90 and longitude −180 to 180.")
+            return
+        }
+        onApplyCenter(CLLocationCoordinate2D(latitude: lat, longitude: lon))
+        mapStatus = .success(String(format: "Map centered at %.6f, %.6f.", lat, lon))
+    }
+
+    private func centerOnDrone() {
+        guard let coordinate = client.drone?.coordinate else {
+            mapStatus = .failure("No drone location yet — wait for the drone to go live.")
+            return
+        }
+        latText = String(format: "%.7f", coordinate.latitude)
+        lonText = String(format: "%.7f", coordinate.longitude)
+        onApplyCenter(coordinate)
+        mapStatus = .success("Map centered on the drone's current position.")
     }
 }
 
