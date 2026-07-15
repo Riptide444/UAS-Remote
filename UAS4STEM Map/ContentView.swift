@@ -68,7 +68,7 @@ struct ContentView: View {
                 if mode == .plan {
                     client.addPlanned(selectedPlanned, at: coordinate)
                 } else {
-                    client.actionStatus = .info("Confirm mode records at the drone — switch to Plan to tap pins onto the map")
+                    client.actionStatus = .info("Confirm mode records at the drone — switch to Estimate to tap pins onto the map")
                 }
             }
         }
@@ -164,8 +164,8 @@ struct ContentView: View {
             }
 
             Picker("Mode", selection: $mode) {
-                Text("Plan (guess)").tag(CaptureMode.plan)
-                Text("Confirm (overhead)").tag(CaptureMode.confirm)
+                Text("Estimate").tag(CaptureMode.plan)
+                Text("Confirm").tag(CaptureMode.confirm)
             }
             .pickerStyle(.segmented)
 
@@ -192,7 +192,7 @@ struct ContentView: View {
 
     private var planPanel: some View {
         VStack(spacing: 10) {
-            Label("Pick a target, then tap the map to drop a planned pin.",
+            Label("Pick a target, then tap the map to drop an estimated pin.",
                   systemImage: "hand.tap.fill")
                 .font(.system(size: 13, weight: .medium, design: .rounded))
                 .foregroundStyle(.secondary)
@@ -225,6 +225,7 @@ struct ContentView: View {
                             .strokeBorder(option.color.opacity(selectedPlanned == option ? 0 : 0.6),
                                           style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                     )
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -389,6 +390,7 @@ struct ConfirmButton: View {
 struct WaypointListPanel: View {
     @ObservedObject var client: ServerClient
     let onSelect: (Waypoint) -> Void
+    @State private var pendingDelete: Waypoint?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -406,7 +408,7 @@ struct WaypointListPanel: View {
             Divider()
 
             if client.waypoints.isEmpty {
-                Text("No waypoints yet.\nPlan pins by tapping the map, or confirm targets when the drone is overhead.")
+                Text("No waypoints yet.\nEstimate pins by tapping the map, or confirm targets when the drone is overhead.")
                     .font(.system(size: 13, design: .rounded))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -418,13 +420,13 @@ struct WaypointListPanel: View {
                         WaypointRow(waypoint: wp) {
                             onSelect(wp)
                         } onDelete: {
-                            client.delete(wp)
+                            pendingDelete = wp
                         }
                         .listRowBackground(Color.clear)
                         .listRowInsets(EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12))
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                             Button(role: .destructive) {
-                                client.delete(wp)
+                                pendingDelete = wp
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
@@ -438,6 +440,23 @@ struct WaypointListPanel: View {
         .background(.thinMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(.black.opacity(0.15)))
+        .confirmationDialog(
+            "Delete waypoint?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: pendingDelete
+        ) { wp in
+            Button("Delete \(wp.target)", role: .destructive) {
+                client.delete(wp)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { wp in
+            let kind = wp.kind == .planned ? "estimated" : "confirmed"
+            Text("Removes this \(kind) \(wp.target) from the iPad and the server. This can't be undone.")
+        }
     }
 }
 
@@ -517,7 +536,7 @@ struct WaypointRow: View {
     }
 
     private var kindBadge: some View {
-        Text(waypoint.kind == .planned ? "PLANNED" : "CONFIRMED")
+        Text(waypoint.kind == .planned ? "ESTIMATED" : "CONFIRMED")
             .font(.system(size: 9, weight: .heavy))
             .foregroundStyle(waypoint.kind == .planned ? Color.orange : Color.green)
             .padding(.horizontal, 5)

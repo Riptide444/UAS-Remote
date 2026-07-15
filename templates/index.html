@@ -195,22 +195,28 @@ function fmt(n, digits=7) {
   return Number(n).toFixed(digits);
 }
 
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (!isNaN(d)) return d.toLocaleTimeString();
+  return ts.split('T')[1] || ts;
+}
+
 function render(waypoints) {
   if (!waypoints.length) {
-    listEl.innerHTML = '<div class="empty">No waypoints yet. Plan pins on the iPad map, or confirm targets when the drone is overhead.</div>';
+    listEl.innerHTML = '<div class="empty">No waypoints yet. Estimate pins on the iPad map, or confirm targets when the drone is overhead.</div>';
     return;
   }
   listEl.innerHTML = waypoints.map(w => {
     const hasFix = w.lat !== null && w.lat !== undefined && w.lon !== null && w.lon !== undefined;
-    const xy = hasFix ? `${w.lat},${w.lon}` : '';
     const kind = w.kind === 'planned' ? 'planned' : 'confirmed';
     const color = TARGET_COLORS[w.target] || 'var(--text)';
     return `
       <div class="wp ${kind}" data-id="${w.id}">
         <div>
           <div class="target" style="color:${color}">${escapeHtml(w.target)}</div>
-          <small>${w.timestamp}</small>
-          <span class="badge ${kind}">${kind === 'planned' ? 'PLANNED (guess)' : 'CONFIRMED (drone)'}</span>
+          <small>${fmtTime(w.timestamp)}</small>
+          <span class="badge ${kind}">${kind === 'planned' ? 'ESTIMATED' : 'CONFIRMED (drone)'}</span>
         </div>
         <div class="coords">
           <div class="coord"><div class="label">Latitude (Y)</div>${hasFix ? fmt(w.lat) : '<span class="no-fix">no fix</span>'}</div>
@@ -219,7 +225,6 @@ function render(waypoints) {
           <div class="coord"><div class="label">Alt rel (m)</div>${fmt(w.relative_alt, 1)}</div>
         </div>
         <div class="copy-group">
-          <button class="copy" data-copy="${xy}" ${hasFix ? '' : 'disabled'}>Copy lat,lon</button>
           <button class="copy" data-copy="${hasFix ? w.lat : ''}" ${hasFix ? '' : 'disabled'}>Copy lat</button>
           <button class="copy" data-copy="${hasFix ? w.lon : ''}" ${hasFix ? '' : 'disabled'}>Copy lon</button>
         </div>
@@ -240,7 +245,7 @@ function escapeHtml(s) {
 listEl.addEventListener('click', async (e) => {
   const del = e.target.closest('button.delete');
   if (del) {
-    if (!confirm(`Delete ${del.dataset.target}?`)) return;
+    if (!confirm(`Delete ${del.dataset.target}? This removes it from the dashboard and the iPad and can't be undone.`)) return;
     await fetch(`/waypoints/${del.dataset.id}`, { method: 'DELETE' });
     return;
   }
