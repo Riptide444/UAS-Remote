@@ -34,6 +34,7 @@
       gap: 12px;
     }
     h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .ver { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 8px; }
     .status {
       display: flex;
       align-items: center;
@@ -160,7 +161,7 @@
 </head>
 <body>
   <header>
-    <h1>UAS4STEM — Waypoint Log</h1>
+    <h1>UAS4STEM — Waypoint Log<span class="ver">v{{ version }}</span></h1>
     <div class="status">
       <span class="dot" id="link-dot"></span>
       <span id="link-text">connecting…</span>

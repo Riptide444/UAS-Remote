@@ -7,13 +7,17 @@ import uuid
 from datetime import datetime
 from queue import Queue, Empty
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, jsonify, make_response, render_template, request
 
 try:
     from pymavlink import mavutil
 except ImportError:
     mavutil = None
 
+
+# Shown in the dashboard header and startup banner so a stale/cached page is
+# obvious at a glance. Bump when the dashboard <-> server protocol changes.
+SERVER_VERSION = "2.0"
 
 HTTP_PORT = int(os.environ.get("HTTP_PORT", "8765"))
 MAVLINK_ENDPOINT = os.environ.get("MAVLINK_ENDPOINT", "udpin:0.0.0.0:14551")
@@ -285,7 +289,11 @@ def events():
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    # no-store: the old UAS Remote dashboard lived at this same URL, and a
+    # browser-cached copy of it can't understand the new event protocol.
+    resp = make_response(render_template("index.html", version=SERVER_VERSION))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def main():
@@ -293,7 +301,7 @@ def main():
     threading.Thread(target=mavlink_loop, daemon=True).start()
     ip = get_local_ip()
     print("=" * 60)
-    print(f"  UAS4STEM ground-station server")
+    print(f"  UAS4STEM ground-station server v{SERVER_VERSION}")
     print(f"  Dashboard:   http://{ip}:{HTTP_PORT}/")
     print(f"  iPad host:   {ip}      port: {HTTP_PORT}")
     print(f"  MAVLink:     {MAVLINK_ENDPOINT}")

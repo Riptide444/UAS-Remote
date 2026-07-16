@@ -77,6 +77,16 @@ PLANNED/CONFIRMED badge, timestamp, latitude (Y), longitude (X), altitude,
 The drone's live position is shown at the top so you can confirm MAVLink is
 flowing before the run starts.
 
+## Troubleshooting
+
+| Symptom | Likely cause / fix |
+|---|---|
+| Dashboard loads but **never updates** (waypoints print in the console) | You're looking at the **old UAS Remote dashboard** — cached by the browser (same URL) or served from an old `templates` folder. The current page says **v2.0** next to the title; if it doesn't, hard-refresh (**Ctrl+F5**) or replace the folder with this repo's `server.py` + `templates/index.html`. |
+| Windows: `WSAEACCES` / **error 10013** on startup even with firewalls off | July 2026 Windows security update blocks sockets through unregistered third‑party TDI drivers (e.g. old Norton network drivers). See Microsoft's guidance on `AfdTdiUnknownProviderValidationLevel`; the real fix is updating the vendor software (Norton LiveUpdate), then restoring the default value (2). |
+| iPad says "Server unreachable" but the server is running | Firewall (Norton Smart Firewall / Windows Defender) blocking inbound TCP 8765 — allow `python.exe` (the one in `.venv\Scripts\` if using the venv) — or the laptop's IP changed after a reboot; re-check `ipconfig` against the iPad settings. |
+| Confirmed waypoints show **"no fix"** | MAVLink isn't reaching the server: check the `drone:` line on the dashboard, the MAVProxy/Mission Planner UDP output (`output add 127.0.0.1:14551`, a *client/udpout*, not udpin), and that UDP 14551 isn't in a reserved range (`netsh interface ipv4 show excludedportrange protocol=udp`) — if it is, pick another port via `MAVLINK_ENDPOINT`. |
+| Two devices on the same Wi‑Fi can't see each other | School/venue networks often isolate clients. Use a phone hotspot or a dedicated router. |
+
 ## HTTP API
 
 | Method & path | Body | Effect |
