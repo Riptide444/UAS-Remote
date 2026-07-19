@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>UAS Remote - Targets</title>
+  <title>UAS4STEM - Waypoints</title>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <style>
     :root {
@@ -34,6 +34,7 @@
       gap: 12px;
     }
     h1 { margin: 0; font-size: 22px; font-weight: 600; }
+    .ver { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 8px; }
     .status {
       display: flex;
       align-items: center;
@@ -47,9 +48,9 @@
     }
     .dot.live { background: var(--good); box-shadow: 0 0 8px var(--good); }
     .dot.stale { background: var(--bad); }
-    main { padding: 20px 28px; max-width: 1100px; margin: 0 auto; }
+    main { padding: 20px 28px; max-width: 1150px; margin: 0 auto; }
     .controls {
-      display: flex; gap: 12px; margin-bottom: 18px; flex-wrap: wrap;
+      display: flex; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; align-items: center;
     }
     button.action {
       background: var(--card-2);
@@ -68,27 +69,40 @@
       background: var(--card);
       border-radius: 12px;
     }
-    .hit {
+    .wp {
       background: var(--card);
       border-radius: 12px;
       padding: 16px 20px;
       margin-bottom: 12px;
       display: grid;
-      grid-template-columns: 180px 1fr auto;
+      grid-template-columns: 200px 1fr auto auto;
       gap: 16px;
       align-items: center;
     }
-    .hit .target {
+    .wp.planned { border-left: 4px dashed var(--warn); }
+    .wp.confirmed { border-left: 4px solid var(--good); }
+    .wp .target {
       font-size: 18px;
       font-weight: 600;
     }
-    .hit .target small {
+    .wp .target small {
       display: block;
       color: var(--muted);
       font-weight: 400;
       font-size: 12px;
       margin-top: 4px;
     }
+    .badge {
+      display: inline-block;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.8px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-top: 6px;
+    }
+    .badge.planned { color: var(--warn); border: 1px dashed var(--warn); }
+    .badge.confirmed { color: var(--good); border: 1px solid var(--good); }
     .coords {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
@@ -126,16 +140,28 @@
     }
     .copy:hover { filter: brightness(1.1); }
     .copy.copied { background: var(--good); }
+    .copy:disabled { opacity: 0.4; cursor: default; }
+    .delete {
+      background: transparent;
+      color: var(--bad);
+      border: 1px solid var(--bad);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .delete:hover { background: rgba(255, 107, 107, 0.12); }
     .no-fix { color: var(--warn); font-style: italic; }
-    .target.Tower { color: #74c0fc; }
-    .target.\\31\\-Claw-Hammer { color: #ffa94d; }
-    .target.\\32\\-Ball-peen-Hammer { color: #69db7c; }
-    .target.Moving-Target { color: #ff8787; }
+    @media (max-width: 800px) {
+      .wp { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
   <header>
-    <h1>UAS Remote — Target Log</h1>
+    <h1>UAS4STEM — Waypoint Log<span class="ver">v{{ version }}</span></h1>
     <div class="status">
       <span class="dot" id="link-dot"></span>
       <span id="link-text">connecting…</span>
@@ -143,49 +169,70 @@
   </header>
   <main>
     <div class="controls">
-      <button class="action" id="clear">Clear log</button>
+      <button class="action" id="clear">Clear all waypoints</button>
       <span class="status" style="margin-left:auto">
         <span id="drone-text">drone: unknown</span>
       </span>
     </div>
-    <div id="hits"></div>
+    <div id="waypoints"></div>
   </main>
 
 <script>
-const hitsEl = document.getElementById('hits');
+const listEl = document.getElementById('waypoints');
 const linkDot = document.getElementById('link-dot');
 const linkText = document.getElementById('link-text');
 const droneText = document.getElementById('drone-text');
+
+const TARGET_COLORS = {
+  'Tower': '#74c0fc',
+  'Claw Hammer': '#ffa94d',
+  'Ball-peen Hammer': '#69db7c',
+  'Moving Target': '#ff8787',
+  'Unknown Pickup': '#b197fc',
+  'Unknown Dropoff': '#66d9e8',
+  'Dropoff': '#66d9e8',
+};
 
 function fmt(n, digits=7) {
   if (n === null || n === undefined) return '—';
   return Number(n).toFixed(digits);
 }
 
-function render(hits) {
-  if (!hits.length) {
-    hitsEl.innerHTML = '<div class="empty">No targets recorded yet. Tap a button on the iPhone.</div>';
+function fmtTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  if (!isNaN(d)) return d.toLocaleTimeString();
+  return ts.split('T')[1] || ts;
+}
+
+function render(waypoints) {
+  if (!waypoints.length) {
+    listEl.innerHTML = '<div class="empty">No waypoints yet. Estimate pins on the iPad map, or confirm targets when the drone is overhead.</div>';
     return;
   }
-  hitsEl.innerHTML = hits.map(h => {
-    const hasFix = h.lat !== null && h.lon !== null;
-    const xy = hasFix ? `${h.lat},${h.lon}` : '';
+  listEl.innerHTML = waypoints.map(w => {
+    const hasFix = w.lat !== null && w.lat !== undefined && w.lon !== null && w.lon !== undefined;
+    const kind = w.kind === 'planned' ? 'planned' : 'confirmed';
+    const color = TARGET_COLORS[w.target] || 'var(--text)';
     return `
-      <div class="hit" data-id="${h.id}">
+      <div class="wp ${kind}" data-id="${w.id}">
         <div>
-          <div class="target">${escapeHtml(h.target)}</div>
-          <small>${h.timestamp}</small>
+          <div class="target" style="color:${color}">${escapeHtml(w.target)}</div>
+          <small>${fmtTime(w.timestamp)}</small>
+          <span class="badge ${kind}">${kind === 'planned' ? 'ESTIMATED' : 'CONFIRMED (drone)'}</span>
         </div>
         <div class="coords">
-          <div class="coord"><div class="label">Latitude (Y)</div>${hasFix ? fmt(h.lat) : '<span class="no-fix">no fix</span>'}</div>
-          <div class="coord"><div class="label">Longitude (X)</div>${hasFix ? fmt(h.lon) : '<span class="no-fix">no fix</span>'}</div>
-          <div class="coord"><div class="label">Alt MSL (m)</div>${fmt(h.alt, 1)}</div>
-          <div class="coord"><div class="label">Alt rel (m)</div>${fmt(h.relative_alt, 1)}</div>
+          <div class="coord"><div class="label">Latitude (Y)</div>${hasFix ? fmt(w.lat) : '<span class="no-fix">no fix</span>'}</div>
+          <div class="coord"><div class="label">Longitude (X)</div>${hasFix ? fmt(w.lon) : '<span class="no-fix">no fix</span>'}</div>
+          <div class="coord"><div class="label">Alt MSL (m)</div>${fmt(w.alt, 1)}</div>
+          <div class="coord"><div class="label">Alt rel (m)</div>${fmt(w.relative_alt, 1)}</div>
         </div>
         <div class="copy-group">
-          <button class="copy" data-copy="${xy}" ${hasFix ? '' : 'disabled'}>Copy lat,lon</button>
-          <button class="copy" data-copy="${hasFix ? h.lat : ''}" ${hasFix ? '' : 'disabled'}>Copy lat</button>
-          <button class="copy" data-copy="${hasFix ? h.lon : ''}" ${hasFix ? '' : 'disabled'}>Copy lon</button>
+          <button class="copy" data-copy="${hasFix ? w.lat : ''}" ${hasFix ? '' : 'disabled'}>Copy lat</button>
+          <button class="copy" data-copy="${hasFix ? w.lon : ''}" ${hasFix ? '' : 'disabled'}>Copy lon</button>
+        </div>
+        <div>
+          <button class="delete" data-id="${w.id}" data-target="${escapeHtml(w.target)}">Delete</button>
         </div>
       </div>
     `;
@@ -198,7 +245,13 @@ function escapeHtml(s) {
   }[c]));
 }
 
-hitsEl.addEventListener('click', async (e) => {
+listEl.addEventListener('click', async (e) => {
+  const del = e.target.closest('button.delete');
+  if (del) {
+    if (!confirm(`Delete ${del.dataset.target}? This removes it from the dashboard and the iPad and can't be undone.`)) return;
+    await fetch(`/waypoints/${del.dataset.id}`, { method: 'DELETE' });
+    return;
+  }
   const btn = e.target.closest('button.copy');
   if (!btn) return;
   const text = btn.dataset.copy;
@@ -218,11 +271,11 @@ hitsEl.addEventListener('click', async (e) => {
 });
 
 document.getElementById('clear').addEventListener('click', async () => {
-  if (!confirm('Clear the target log?')) return;
-  await fetch('/hits/clear', { method: 'POST' });
+  if (!confirm('Delete ALL waypoints?')) return;
+  await fetch('/waypoints/clear', { method: 'POST' });
 });
 
-let currentHits = [];
+let current = [];
 const es = new EventSource('/events');
 es.onopen = () => {
   linkDot.className = 'dot live';
@@ -235,25 +288,26 @@ es.onerror = () => {
 es.onmessage = (e) => {
   const msg = JSON.parse(e.data);
   if (msg.type === 'snapshot') {
-    currentHits = msg.hits;
-  } else if (msg.type === 'hit') {
-    currentHits = [msg.hit, ...currentHits];
+    current = msg.waypoints;
+  } else if (msg.type === 'add') {
+    current = [msg.waypoint, ...current.filter(w => w.id !== msg.waypoint.id)];
+  } else if (msg.type === 'delete') {
+    current = current.filter(w => w.id !== msg.id);
   } else if (msg.type === 'clear') {
-    currentHits = [];
+    current = [];
   }
-  render(currentHits);
+  render(current);
 };
 
 async function pollStatus() {
   try {
     const r = await fetch('/status');
     const s = await r.json();
-    if (s.connected && s.last_update) {
-      const age = (Date.now()/1000 - s.last_update);
-      if (age < 5) {
+    if (s.connected && s.age !== null && s.age !== undefined) {
+      if (s.age < 5) {
         droneText.textContent = `drone: live @ ${fmt(s.lat)}, ${fmt(s.lon)} (alt ${fmt(s.alt,1)} m)`;
       } else {
-        droneText.textContent = `drone: stale (${age.toFixed(0)}s ago)`;
+        droneText.textContent = `drone: stale (${s.age.toFixed(0)}s ago)`;
       }
     } else {
       droneText.textContent = 'drone: waiting for MAVLink…';

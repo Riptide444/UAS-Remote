@@ -3,10 +3,11 @@ import os
 import socket
 import threading
 import time
+import uuid
 from datetime import datetime
 from queue import Queue, Empty
 
-from flask import Flask, Response, jsonify, render_template, request
+from flask import Flask, Response, jsonify, make_response, render_template, request
 
 try:
     from pymavlink import mavutil
@@ -14,8 +15,13 @@ except ImportError:
     mavutil = None
 
 
+# Shown in the dashboard header and startup banner so a stale/cached page is
+# obvious at a glance. Bump when the dashboard <-> server protocol changes.
+SERVER_VERSION = "2.0"
+
 HTTP_PORT = int(os.environ.get("HTTP_PORT", "8765"))
 MAVLINK_ENDPOINT = os.environ.get("MAVLINK_ENDPOINT", "udpin:0.0.0.0:14551")
+WAYPOINTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "waypoints.json")
 
 
 class DroneState:
@@ -49,15 +55,45 @@ class DroneState:
                 "relative_alt": self.relative_alt,
                 "heading": self.heading,
                 "last_update": self.last_update,
+                "age": (time.time() - self.last_update) if self.last_update else None,
                 "connected": self.connected,
             }
 
 
 drone_state = DroneState()
-hits = []  # list of recorded target hits, newest first
-hits_lock = threading.Lock()
+
+# Waypoints, newest first. Two kinds:
+#   "planned"   - a guess pin placed by tapping the iPad map (lat/lon from iPad)
+#   "confirmed" - recorded when the drone is directly overhead (lat/lon from MAVLink)
+waypoints = []
+waypoints_lock = threading.Lock()
 subscribers = []  # SSE client queues
 subscribers_lock = threading.Lock()
+
+
+def load_waypoints():
+    global waypoints
+    try:
+        with open(WAYPOINTS_FILE, "r") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            waypoints = data
+            print(f"[store] loaded {len(waypoints)} waypoint(s) from {WAYPOINTS_FILE}")
+    except FileNotFoundError:
+        pass
+    except Exception as e:
+        print(f"[store] could not load {WAYPOINTS_FILE}: {e}")
+
+
+def save_waypoints():
+    # Called with waypoints_lock held.
+    try:
+        tmp = WAYPOINTS_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(waypoints, f, indent=1)
+        os.replace(tmp, WAYPOINTS_FILE)
+    except Exception as e:
+        print(f"[store] could not save {WAYPOINTS_FILE}: {e}")
 
 
 def mavlink_loop():
@@ -115,16 +151,12 @@ def get_local_ip():
 app = Flask(__name__)
 
 
-@app.post("/hit")
-def hit():
-    data = request.get_json(silent=True) or {}
-    target = (data.get("target") or "").strip()
-    if not target:
-        return jsonify({"error": "missing target"}), 400
-
+def make_confirmed(target, wp_id=None):
+    """Snapshot the drone's live position into a confirmed waypoint."""
     pos = drone_state.snapshot()
-    entry = {
-        "id": int(time.time() * 1000),
+    return {
+        "id": wp_id or uuid.uuid4().hex,
+        "kind": "confirmed",
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "target": target,
         "lat": pos["lat"],
@@ -134,25 +166,95 @@ def hit():
         "heading": pos["heading"],
         "connected": pos["connected"],
     }
-    with hits_lock:
-        hits.insert(0, entry)
-    print(f"[hit] {entry['target']} @ ({entry['lat']}, {entry['lon']})")
-    broadcast({"type": "hit", "hit": entry})
-    return jsonify({"ok": True, "hit": entry})
 
 
-@app.get("/hits")
-def list_hits():
-    with hits_lock:
-        return jsonify(list(hits))
+def store_waypoint(entry):
+    """Insert (idempotently by id), persist, and broadcast. Returns the stored entry."""
+    with waypoints_lock:
+        existing = next((w for w in waypoints if w["id"] == entry["id"]), None)
+        if existing is not None:
+            return existing, False
+        waypoints.insert(0, entry)
+        save_waypoints()
+    broadcast({"type": "add", "waypoint": entry})
+    return entry, True
 
 
-@app.post("/hits/clear")
-def clear_hits():
-    with hits_lock:
-        hits.clear()
+@app.post("/waypoints")
+def create_waypoint():
+    data = request.get_json(silent=True) or {}
+    kind = (data.get("kind") or "").strip().lower()
+    target = (data.get("target") or "").strip()
+    if kind not in ("planned", "confirmed"):
+        return jsonify({"error": "kind must be 'planned' or 'confirmed'"}), 400
+    if not target:
+        return jsonify({"error": "missing target"}), 400
+    wp_id = str(data.get("id") or uuid.uuid4().hex)
+
+    if kind == "planned":
+        lat = data.get("lat")
+        lon = data.get("lon")
+        if lat is None or lon is None:
+            return jsonify({"error": "planned waypoints need lat and lon"}), 400
+        entry = {
+            "id": wp_id,
+            "kind": "planned",
+            "timestamp": datetime.now().isoformat(timespec="seconds"),
+            "target": target,
+            "lat": float(lat),
+            "lon": float(lon),
+            "alt": None,
+            "relative_alt": None,
+            "heading": None,
+            "connected": None,
+        }
+    else:
+        entry = make_confirmed(target, wp_id)
+
+    entry, created = store_waypoint(entry)
+    if created:
+        print(f"[waypoint] {entry['kind']} {entry['target']} @ ({entry['lat']}, {entry['lon']})")
+    return jsonify({"ok": True, "waypoint": entry})
+
+
+@app.get("/waypoints")
+def list_waypoints():
+    with waypoints_lock:
+        return jsonify(list(waypoints))
+
+
+@app.delete("/waypoints/<wp_id>")
+def delete_waypoint(wp_id):
+    with waypoints_lock:
+        before = len(waypoints)
+        waypoints[:] = [w for w in waypoints if w["id"] != wp_id]
+        if len(waypoints) == before:
+            return jsonify({"error": "not found"}), 404
+        save_waypoints()
+    print(f"[waypoint] deleted {wp_id}")
+    broadcast({"type": "delete", "id": wp_id})
+    return jsonify({"ok": True})
+
+
+@app.post("/waypoints/clear")
+def clear_waypoints():
+    with waypoints_lock:
+        waypoints.clear()
+        save_waypoints()
     broadcast({"type": "clear"})
     return jsonify({"ok": True})
+
+
+@app.post("/hit")
+def hit():
+    """Compatibility with the original UAS Remote phone app: records a confirmed waypoint."""
+    data = request.get_json(silent=True) or {}
+    target = (data.get("target") or "").strip()
+    if not target:
+        return jsonify({"error": "missing target"}), 400
+    entry, _ = store_waypoint(make_confirmed(target))
+    print(f"[hit] {entry['target']} @ ({entry['lat']}, {entry['lon']})")
+    return jsonify({"ok": True, "hit": entry})
 
 
 @app.get("/status")
@@ -168,9 +270,9 @@ def events():
 
     def stream():
         try:
-            with hits_lock:
-                initial = list(hits)
-            yield f"data: {json.dumps({'type': 'snapshot', 'hits': initial})}\n\n"
+            with waypoints_lock:
+                initial = list(waypoints)
+            yield f"data: {json.dumps({'type': 'snapshot', 'waypoints': initial})}\n\n"
             while True:
                 try:
                     payload = q.get(timeout=15)
@@ -187,16 +289,21 @@ def events():
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    # no-store: the old UAS Remote dashboard lived at this same URL, and a
+    # browser-cached copy of it can't understand the new event protocol.
+    resp = make_response(render_template("index.html", version=SERVER_VERSION))
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 def main():
+    load_waypoints()
     threading.Thread(target=mavlink_loop, daemon=True).start()
     ip = get_local_ip()
     print("=" * 60)
-    print(f"  UAS Remote server")
+    print(f"  UAS4STEM ground-station server v{SERVER_VERSION}")
     print(f"  Dashboard:   http://{ip}:{HTTP_PORT}/")
-    print(f"  iPhone host: {ip}      port: {HTTP_PORT}")
+    print(f"  iPad host:   {ip}      port: {HTTP_PORT}")
     print(f"  MAVLink:     {MAVLINK_ENDPOINT}")
     print("=" * 60)
     app.run(host="0.0.0.0", port=HTTP_PORT, threaded=True)
