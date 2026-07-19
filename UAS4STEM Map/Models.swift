@@ -13,9 +13,11 @@ import CoreLocation
 enum TargetOption: String, CaseIterable, Identifiable {
     case tower = "Tower"
     case unknownPickup = "Unknown Pickup"
+    case unknownDropoff = "Unknown Dropoff"
     case movingTarget = "Moving Target"
     case clawHammer = "Claw Hammer"
     case ballPeenHammer = "Ball-peen Hammer"
+    case dropoff = "Dropoff"
 
     var id: String { rawValue }
     var title: String { rawValue }
@@ -24,6 +26,7 @@ enum TargetOption: String, CaseIterable, Identifiable {
         switch self {
         case .tower: return "antenna.radiowaves.left.and.right"
         case .unknownPickup: return "shippingbox.fill"
+        case .unknownDropoff, .dropoff: return "tray.and.arrow.down.fill"
         case .movingTarget: return "car.fill"
         case .clawHammer: return "hammer.fill"
         case .ballPeenHammer: return "hammer"
@@ -34,6 +37,9 @@ enum TargetOption: String, CaseIterable, Identifiable {
         switch self {
         case .tower: return .blue
         case .unknownPickup: return .purple
+        // Same styling for the estimated and confirmed dropoff: it's one
+        // physical target, told apart by the ESTIMATED/CONFIRMED badge.
+        case .unknownDropoff, .dropoff: return .teal
         case .movingTarget: return .red
         case .clawHammer: return .orange
         case .ballPeenHammer: return .green
@@ -41,10 +47,10 @@ enum TargetOption: String, CaseIterable, Identifiable {
     }
 
     /// Options offered when placing a planned (guess) pin by tapping the map.
-    static let plannedChoices: [TargetOption] = [.tower, .unknownPickup, .movingTarget]
+    static let plannedChoices: [TargetOption] = [.tower, .unknownPickup, .unknownDropoff, .movingTarget]
 
     /// Options offered when confirming a target the drone is directly above.
-    static let confirmedChoices: [TargetOption] = [.tower, .clawHammer, .ballPeenHammer, .movingTarget]
+    static let confirmedChoices: [TargetOption] = [.tower, .clawHammer, .ballPeenHammer, .dropoff, .movingTarget]
 }
 
 /// A waypoint as stored on the laptop server.

@@ -4,12 +4,12 @@ One app for the whole competition: the **UAS4STEM Map** iPad app plus this
 laptop server. The iPad shows a full-screen satellite map of the field where
 you can:
 
-- **Plan (guess)** — pick *Tower*, *Unknown Pickup*, or *Moving Target* and
-  tap the map to drop a planned pin at that lat/lon. Pins sync to this server
-  (and retry automatically if Wi-Fi hiccups).
+- **Estimate (guess)** — pick *Tower*, *Unknown Pickup*, *Unknown Dropoff*, or
+  *Moving Target* and tap the map to drop an estimated pin at that lat/lon.
+  Pins sync to this server (and retry automatically if Wi-Fi hiccups).
 - **Confirm (overhead)** — when the drone is directly over a target, tap
-  *Tower*, *Claw Hammer*, *Ball-peen Hammer*, or *Moving Target* and the
-  server records the drone's live MAVLink position.
+  *Tower*, *Claw Hammer*, *Ball-peen Hammer*, *Dropoff*, or *Moving Target*
+  and the server records the drone's live MAVLink position.
 
 Planned pins show dashed with a **?** badge, confirmed pins solid with a
 **✓** badge — on the iPad map, in the iPad list, and on the dashboard.
